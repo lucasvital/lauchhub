@@ -195,6 +195,44 @@ async function findNextRow(
   return (r.data.values?.length ?? 0) + 1;
 }
 
+/**
+ * Explicit-range writes (`A{n}:W{n}`) do NOT auto-grow the sheet the way
+ * `values.append` does, so once a tab's rows fill up every append fails with
+ * HTTP 400 "exceeds grid limits". Ensure the tab's grid has room for `neededRow`
+ * before writing, expanding in a chunk so this isn't needed on every append.
+ * Best-effort: if the tab/sheetId can't be resolved we return and let the write
+ * surface the real error instead of masking it.
+ */
+async function ensureRowCapacity(
+  client: sheets_v4.Sheets,
+  spreadsheetId: string,
+  tab: string,
+  neededRow: number,
+): Promise<void> {
+  const meta = await client.spreadsheets.get({
+    spreadsheetId,
+    fields: 'sheets(properties(sheetId,title,gridProperties(rowCount)))',
+  });
+  const props = meta.data.sheets?.find((s) => s.properties?.title === tab)?.properties;
+  if (!props || props.sheetId == null) return;
+  const rowCount = props.gridProperties?.rowCount ?? 0;
+  if (neededRow <= rowCount) return;
+  await client.spreadsheets.batchUpdate({
+    spreadsheetId,
+    requestBody: {
+      requests: [
+        {
+          appendDimension: {
+            sheetId: props.sheetId,
+            dimension: 'ROWS',
+            length: neededRow - rowCount + 200, // buffer so we don't expand every append
+          },
+        },
+      ],
+    },
+  });
+}
+
 // Columns X, Y, Z (0-based 23, 24, 25 — "Campaign Name", "Adset Name",
 // "Ad Name") are computed by the customer's own sheet formulas (typically an
 // ARRAYFORMULA). We must NOT write them: overwriting a formula-owned cell with
@@ -234,6 +272,8 @@ export async function appendRow(input: AppendInput): Promise<void> {
   await withSheetLock(`${input.spreadsheetId}::${input.tab}`, async () => {
     try {
       const nextRow = await findNextRow(client, input.spreadsheetId, input.tab);
+      // Grow the grid if the tab is full — explicit-range writes don't auto-expand.
+      await ensureRowCapacity(client, input.spreadsheetId, input.tab, nextRow);
       const tab = escapeTab(input.tab);
       const { before, after } = splitRowForWrite(input.row);
       await client.spreadsheets.values.batchUpdate({
