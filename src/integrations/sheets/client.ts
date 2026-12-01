@@ -199,7 +199,7 @@ async function findNextRow(
  * Explicit-range writes (`A{n}:W{n}`) do NOT auto-grow the sheet the way
  * `values.append` does, so once a tab's rows fill up every append fails with
  * HTTP 400 "exceeds grid limits". Ensure the tab's grid has room for `neededRow`
- * before writing, expanding in a chunk so this isn't needed on every append.
+ * before writing, expanding in a 1000-row chunk so this isn't needed on every append.
  * Best-effort: if the tab/sheetId can't be resolved we return and let the write
  * surface the real error instead of masking it.
  */
@@ -225,7 +225,7 @@ async function ensureRowCapacity(
           appendDimension: {
             sheetId: props.sheetId,
             dimension: 'ROWS',
-            length: neededRow - rowCount + 200, // buffer so we don't expand every append
+            length: neededRow - rowCount + 1000, // generous buffer so we rarely expand
           },
         },
       ],
