@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { queues } from '../../queue/index.js';
 import * as unmatchedDb from '../../db/unmatched.js';
 import * as webhookEventsDb from '../../db/webhook-events.js';
+import * as webhookDedupDb from '../../db/webhook-dedup.js';
+import * as campaignsDb from '../../db/campaigns.js';
 import type { WorkerId } from '../../types/job.js';
 
 const WORKER_IDS: WorkerId[] = ['sheets', 'chatwoot', 'mautic', 'meta', 'sendflow'];
@@ -123,6 +125,28 @@ export async function registerLogsRoutes(app: FastifyInstance): Promise<void> {
         limit,
       });
       return { ok: true, items };
+    },
+  );
+
+  // ─── Clear idempotency claims (to allow replaying stored webhooks) ──────────
+  // Use when a campaign received sales while it had no workers enabled: the
+  // deliveries claimed dedup and were dropped, so re-POSTing them to the webhook
+  // would be rejected as duplicates. Clearing lets those stored payloads be
+  // replayed and processed by the now-enabled workers.
+  app.post<{ Body: { campaign_token?: string; campaign_id?: string; event?: string } }>(
+    '/api/dedup/clear',
+    { preHandler: app.requireAuth },
+    async (req, reply) => {
+      const body = req.body ?? {};
+      let campaignId = body.campaign_id;
+      if (!campaignId && body.campaign_token) {
+        const c = await campaignsDb.findByToken(body.campaign_token);
+        if (!c) return reply.code(404).send({ ok: false, error: 'campaign_not_found' });
+        campaignId = c.id;
+      }
+      if (!campaignId) return reply.code(400).send({ ok: false, error: 'missing_campaign' });
+      const removed = await webhookDedupDb.clear(campaignId, body.event);
+      return { ok: true, removed };
     },
   );
 }
