@@ -15,6 +15,7 @@ import {
   type MauticSegmentOption,
   type MauticTagOption,
   type MetaTemplateConfig,
+  type SaleMilestone,
   type SendflowBroadcast,
   type SendflowNamesOrder,
   type SendflowEventConfig,
@@ -614,6 +615,22 @@ export function CampaignDetailPage() {
           )
         }
         onSave={(next) => patchCampaign.mutate({ sendflow_broadcasts: next })}
+      />
+
+      <SalesMilestonesEditor
+        campaignId={c.id}
+        milestones={c.sales_milestones ?? []}
+        hasTarget={
+          (c.sendflow_targets ?? []).some(
+            (t) => t.releaseId && t.accountId && (t.groupIds ?? []).length > 0,
+          ) ||
+          Boolean(
+            c.sendflow_release_id &&
+              c.sendflow_account_id &&
+              (c.sendflow_group_ids ?? []).length > 0,
+          )
+        }
+        onSave={(next) => patchCampaign.mutate({ sales_milestones: next })}
       />
 
       <BlackFridayLadderEditor
@@ -2554,6 +2571,174 @@ function parseSwitchyRef(line: string): { domain: string; slug: string } | null 
   const s = line.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const m = /^([^/]+)\/(.+)$/.exec(s);
   return m ? { domain: m[1]!, slug: m[2]! } : null;
+}
+
+function SalesMilestonesEditor({
+  campaignId,
+  milestones,
+  hasTarget,
+  onSave,
+}: {
+  campaignId: string;
+  milestones: SaleMilestone[];
+  hasTarget: boolean;
+  onSave: (next: SaleMilestone[]) => void;
+}) {
+  const qc = useQueryClient();
+  const stateQ = useQuery({
+    queryKey: ['milestone-state', campaignId],
+    queryFn: () =>
+      api.get<{ ok: true; state: { count: number; fired: Record<string, boolean> } | null }>(
+        `/api/campaigns/${campaignId}/milestone-state`,
+      ),
+  });
+  const current = stateQ.data?.state?.count ?? 0;
+  const firedCount = Object.keys(stateQ.data?.state?.fired ?? {}).length;
+
+  const [seedValue, setSeedValue] = useState('');
+  const seed = useMutation({
+    mutationFn: (count: number) =>
+      api.post(`/api/campaigns/${campaignId}/milestone-state`, { count }),
+    onSuccess: () => {
+      setSeedValue('');
+      void qc.invalidateQueries({ queryKey: ['milestone-state', campaignId] });
+    },
+  });
+
+  function update(i: number, patch: Partial<SaleMilestone>) {
+    onSave(milestones.map((m, idx) => (idx === i ? { ...m, ...patch } : m)));
+  }
+  function add() {
+    const nextCount = milestones.reduce((mx, m) => Math.max(mx, m.count), 0) + 1;
+    onSave([...milestones, { count: nextCount, text: '', label: '' }]);
+  }
+  function remove(i: number) {
+    onSave(milestones.filter((_, idx) => idx !== i));
+  }
+
+  const sorted = [...milestones].sort((a, b) => a.count - b.count);
+
+  return (
+    <Card accent="green" className="mt-6">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3>// Marcos de venda — aviso por nº de compras</h3>
+          <p className="mt-1.5 text-[11px] text-muted">
+            Dispara uma mensagem no(s) grupo(s) da campanha quando o total de <strong>compras
+            aprovadas</strong> atinge o número configurado (independe de cupom). Cada marco dispara{' '}
+            <strong>uma única vez</strong>. A copy é enviada <strong>exatamente como está</strong> (sem
+            substituição de variáveis).
+          </p>
+        </div>
+        <div className="text-right text-[11px] text-muted">
+          <div>
+            Vendas contadas:{' '}
+            <span className="font-semibold text-text">{stateQ.isLoading ? '…' : current}</span>
+          </div>
+          <div>
+            Marcos disparados: <span className="font-semibold text-text">{firedCount}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void stateQ.refetch()}
+            className="mt-1 rounded-sm border border-border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted transition-colors hover:border-accent hover:text-accent"
+          >
+            Atualizar
+          </button>
+        </div>
+      </div>
+
+      {!hasTarget && (
+        <Callout kind="warn">
+          Nenhum grupo do SendFlow configurado nesta campanha — os marcos não têm pra onde postar.
+          Configure os destinos do SendFlow primeiro.
+        </Callout>
+      )}
+
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded border border-dashed border-border-2 bg-dim px-3 py-2.5 text-[11px]">
+        <span className="text-muted">Ajustar contador (ex.: alinhar com vendas já ocorridas):</span>
+        <input
+          type="number"
+          min={0}
+          value={seedValue}
+          onChange={(e) => setSeedValue(e.target.value)}
+          placeholder={String(current)}
+          className="w-24 rounded-sm border border-border bg-surface px-2 py-1 text-[12px] text-text"
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={seed.isPending || seedValue.trim() === '' || !Number.isInteger(Number(seedValue))}
+          onClick={() => seed.mutate(Number(seedValue))}
+        >
+          {seed.isPending ? 'Salvando…' : 'Definir contador'}
+        </Button>
+        <span className="text-muted2">
+          Marcos com nº ≤ o contador são marcados como já disparados (não reenviam).
+        </span>
+      </div>
+
+      <div className="space-y-3">
+        {sorted.length === 0 && (
+          <p className="text-[12px] text-muted2">Nenhum marco configurado ainda.</p>
+        )}
+        {sorted.map((m) => {
+          const i = milestones.indexOf(m);
+          const done = m.count <= current;
+          return (
+            <div key={i} className="rounded border border-border bg-dim px-4 py-3">
+              <div className="mb-2 flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-[11px] text-muted">
+                  Na compra nº
+                  <input
+                    type="number"
+                    min={1}
+                    value={m.count}
+                    onChange={(e) => update(i, { count: Number(e.target.value) })}
+                    className="w-20 rounded-sm border border-border bg-surface px-2 py-1 text-[12px] font-semibold text-text"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={m.label ?? ''}
+                  placeholder="rótulo (opcional, ex.: 50% / restam 20)"
+                  onChange={(e) => update(i, { label: e.target.value })}
+                  className="min-w-[180px] flex-1 rounded-sm border border-border bg-surface px-2 py-1 text-[12px] text-text"
+                />
+                <span
+                  className={`rounded-[3px] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${
+                    done ? 'bg-accent-3/15 text-accent-3' : 'bg-border text-muted'
+                  }`}
+                >
+                  {done ? 'já passou' : 'pendente'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => remove(i)}
+                  className="ml-auto rounded-sm border border-accent-5/30 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-accent-5 transition-colors hover:bg-accent-5/15"
+                >
+                  Remover
+                </button>
+              </div>
+              <textarea
+                value={m.text}
+                placeholder="Mensagem que será postada no grupo quando atingir esse nº de compras"
+                onChange={(e) => update(i, { text: e.target.value })}
+                rows={4}
+                className="w-full rounded-sm border border-border bg-surface px-3 py-2 text-[12px] leading-relaxed text-text"
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mt-4">
+        <Button variant="ghost" size="sm" onClick={add}>
+          + Adicionar marco
+        </Button>
+      </div>
+    </Card>
+  );
 }
 
 function BlackFridayLadderEditor({
