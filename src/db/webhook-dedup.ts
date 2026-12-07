@@ -22,3 +22,21 @@ export async function claim(
   );
   return (r.rowCount ?? 0) > 0;
 }
+
+/**
+ * Delete dedup claims for a campaign (optionally a single event), so stored
+ * webhooks can be replayed through the pipeline. Needed when a campaign was
+ * live but had no workers enabled: the deliveries claimed dedup and were
+ * dropped (`no_workers_enabled`), so a straight replay would be treated as a
+ * duplicate. Clearing lets the replay process normally. Returns rows removed.
+ */
+export async function clear(campaignId: string, event?: string): Promise<number> {
+  const params: unknown[] = [campaignId];
+  let sql = `DELETE FROM webhook_dedup WHERE campaign_id = $1`;
+  if (event) {
+    params.push(event);
+    sql += ` AND event = $2`;
+  }
+  const r = await query(sql, params);
+  return r.rowCount ?? 0;
+}

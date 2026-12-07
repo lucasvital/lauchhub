@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import * as campaignsDb from '../../db/campaigns.js';
+import * as milestonesDb from '../../db/campaign-milestones.js';
 import { fireBroadcastNow } from '../../workers/broadcast-scheduler.js';
 import { FatalError } from '../../integrations/_shared/errors.js';
 import type { EventId, WorkerId } from '../../types/job.js';
@@ -103,6 +104,37 @@ export async function registerCampaignsRoutes(app: FastifyInstance): Promise<voi
       const c = await campaignsDb.setEnabledWorkers(req.params.id, req.params.event, req.body.workers ?? []);
       if (!c) return reply.code(404).send({ ok: false, error: 'not_found' });
       return { ok: true, campaign: c };
+    },
+  );
+
+  // Sale-milestone runtime counter: read current state.
+  app.get<{ Params: { id: string } }>(
+    '/api/campaigns/:id/milestone-state',
+    { preHandler: app.requireAuth },
+    async (req) => {
+      return { ok: true, state: await milestonesDb.get(req.params.id) };
+    },
+  );
+
+  // Seed the sale-milestone counter — used to initialize a campaign that
+  // already has sales before milestones were turned on, so only FUTURE
+  // crossings fire. When `fired` is omitted, every milestone whose target count
+  // is <= `count` is marked as already fired.
+  app.post<{ Params: { id: string }; Body: { count: number; fired?: string[] } }>(
+    '/api/campaigns/:id/milestone-state',
+    { preHandler: app.requireAuth },
+    async (req, reply) => {
+      const count = Number(req.body?.count);
+      if (!Number.isInteger(count) || count < 0) {
+        return reply.code(400).send({ ok: false, error: 'invalid_count' });
+      }
+      const campaign = await campaignsDb.findById(req.params.id);
+      if (!campaign) return reply.code(404).send({ ok: false, error: 'not_found' });
+      const fired =
+        req.body.fired ??
+        (campaign.sales_milestones ?? []).filter((m) => m.count <= count).map((m) => String(m.count));
+      const state = await milestonesDb.seed(req.params.id, count, fired);
+      return { ok: true, state };
     },
   );
 }

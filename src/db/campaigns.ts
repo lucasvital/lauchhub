@@ -70,6 +70,8 @@ export interface CampaignRow {
   tally_mautic: MauticEventConfig | null;
   /** Black Friday coupon ladder this campaign feeds (FK → coupon_ladders). */
   coupon_ladder_id: string | null;
+  /** Sale-count milestones: post copy to groups at the Nth approved purchase. */
+  sales_milestones: SaleMilestone[];
   active: boolean;
   created_at: Date;
   updated_at: Date;
@@ -139,6 +141,14 @@ export interface CampaignUpdateInput {
   tally_enabled?: boolean;
   tally_mautic?: MauticEventConfig | null;
   coupon_ladder_id?: string | null;
+  sales_milestones?: SaleMilestone[];
+}
+
+/** One sale-count milestone: when the Nth approved sale lands, post `text`. */
+export interface SaleMilestone {
+  count: number;
+  text: string;
+  label?: string;
 }
 
 const ALL_COLS = `
@@ -151,7 +161,7 @@ const ALL_COLS = `
   sendflow_release_id, sendflow_group_ids, sendflow_account_id, sendflow_targets, sendflow_messages,
   sendflow_remove_delay_minutes, sendflow_broadcasts,
   tally_enabled, tally_mautic,
-  coupon_ladder_id,
+  coupon_ladder_id, sales_milestones,
   active, created_at, updated_at
 `;
 
@@ -303,6 +313,7 @@ export async function update(id: string, patch: CampaignUpdateInput): Promise<Ca
   if (patch.tally_enabled !== undefined) setField('tally_enabled', patch.tally_enabled);
   if (patch.tally_mautic !== undefined) setField('tally_mautic', patch.tally_mautic, true);
   if (patch.coupon_ladder_id !== undefined) setField('coupon_ladder_id', patch.coupon_ladder_id);
+  if (patch.sales_milestones !== undefined) setField('sales_milestones', patch.sales_milestones, true);
 
   if (fields.length === 0) {
     return findById(id);
