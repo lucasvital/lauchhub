@@ -8,6 +8,7 @@ import { detectEvent, extractUtm, type KiwifyPayload } from '../event-detection.
 import { buildJobs } from '../enrich.js';
 import { extractKiwifyCoupon } from '../../shared/coupon-ladder.js';
 import { onCouponSale } from '../../workers/bf-ladder.js';
+import { onCampaignSale } from '../../workers/campaign-milestones.js';
 
 /**
  * POST /webhook/:token
@@ -202,6 +203,14 @@ export async function registerWebhookRoute(app: FastifyInstance): Promise<void> 
               log.error({ event: 'bf_ladder_error', err: String(err) }),
             );
           }
+        }
+
+        // Sale-count milestones: post copy to the groups at the Nth approved
+        // sale (coupon-independent). Fire-and-forget — never blocks the 200.
+        if (eventId === 'compra_aprovada' && (campaign.sales_milestones?.length ?? 0) > 0) {
+          void onCampaignSale(campaign).catch((err) =>
+            log.error({ event: 'campaign_milestone_error', err: String(err) }),
+          );
         }
 
         if (jobs.length === 0) {

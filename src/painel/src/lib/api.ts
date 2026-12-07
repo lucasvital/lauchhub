@@ -164,9 +164,17 @@ export interface Campaign {
   tally_enabled: boolean;
   tally_mautic: MauticEventConfig | null;
   coupon_ladder_id: string | null;
+  sales_milestones: SaleMilestone[];
   active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+/** Post copy to the campaign's groups when the Nth approved sale lands. */
+export interface SaleMilestone {
+  count: number;
+  text: string;
+  label?: string;
 }
 
 export interface InstanceSummary {
