@@ -37,6 +37,18 @@ export async function claim(campaignId: string, key: string): Promise<boolean> {
   return (r.rowCount ?? 0) > 0;
 }
 
+/**
+ * Release a previously-claimed milestone key (drop it from `fired`), so a later
+ * sale re-fires it. Used when a post reached no group — the claim must not
+ * permanently swallow a message that never actually went out.
+ */
+export async function release(campaignId: string, key: string): Promise<void> {
+  await query(
+    `UPDATE campaign_milestone_state SET fired = fired - $2, updated_at = now() WHERE campaign_id = $1`,
+    [campaignId, key],
+  );
+}
+
 /** Read the current state (null when no sale has been recorded yet). */
 export async function get(campaignId: string): Promise<MilestoneState | null> {
   const r = await query<MilestoneState>(
