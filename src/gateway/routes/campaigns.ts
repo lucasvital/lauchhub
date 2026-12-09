@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import * as campaignsDb from '../../db/campaigns.js';
 import * as milestonesDb from '../../db/campaign-milestones.js';
+import { fireMilestone } from '../../workers/campaign-milestones.js';
 import { fireBroadcastNow } from '../../workers/broadcast-scheduler.js';
 import { FatalError } from '../../integrations/_shared/errors.js';
 import type { EventId, WorkerId } from '../../types/job.js';
@@ -135,6 +136,20 @@ export async function registerCampaignsRoutes(app: FastifyInstance): Promise<voi
         (campaign.sales_milestones ?? []).filter((m) => m.count <= count).map((m) => String(m.count));
       const state = await milestonesDb.seed(req.params.id, count, fired);
       return { ok: true, state };
+    },
+  );
+
+  // Manually (re)post a milestone's copy to the campaign groups now — does NOT
+  // touch the fired state. Used to resend a milestone whose original post failed.
+  app.post<{ Params: { id: string; count: string } }>(
+    '/api/campaigns/:id/milestones/:count/fire',
+    { preHandler: app.requireAuth },
+    async (req, reply) => {
+      const campaign = await campaignsDb.findById(req.params.id);
+      if (!campaign) return reply.code(404).send({ ok: false, error: 'not_found' });
+      const res = await fireMilestone(campaign, Number(req.params.count));
+      if ('error' in res) return reply.code(404).send({ ok: false, error: 'milestone_not_found' });
+      return { ok: true, result: res };
     },
   );
 }
